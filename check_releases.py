@@ -62,7 +62,7 @@ def get_followed_artists(token):
     return artists
 
 
-def get_recent_releases(token, artist_id, limit=10):
+def get_recent_releases(token, artist_id, limit=50):
     """Sanatçının albüm, single ve yer aldığı işbirliklerini (appears_on) getirir."""
     url = f"https://api.spotify.com/v1/artists/{artist_id}/albums"
     params = {
@@ -150,7 +150,7 @@ def main():
         artist_id = artist["id"]
         artist_name = artist["name"]
 
-        releases = get_recent_releases(token, artist_id, limit=10)
+        releases = get_recent_releases(token, artist_id, limit=50)
         if not releases:
             continue
 
@@ -167,7 +167,7 @@ def main():
 
         if known_ids is None:
             # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
-            state[artist_id] = current_release_ids[:20]
+            state[artist_id] = current_release_ids[:50]
         else:
             # Henüz bildirilmemiş yeni parçaları bul
             new_releases = [r for r in releases if r["id"] not in known_ids]
@@ -179,12 +179,12 @@ def main():
                 send_telegram(msg)
                 time.sleep(0.5)  # Telegram rate limit önlemi
 
-            # State'i güncelle (en son bilinen ID'leri tut, maksimum 20 adet)
+            # State'i güncelle (en son bilinen ID'leri tut, maksimum 50 adet)
             combined_ids = []
             for r_id in current_release_ids + list(known_ids):
                 if r_id not in combined_ids:
                     combined_ids.append(r_id)
-            state[artist_id] = combined_ids[:20]
+            state[artist_id] = combined_ids[:50]
 
     save_state(state)
     print("Tarama tamamlandı ve durum kaydedildi.")
