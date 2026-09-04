@@ -87,27 +87,25 @@ Adımlar:
 
 Bu mantık, sayfalama (pagination) yapar.
 
-### 3. En Yeni Yayın Alma Algoritması
+### 3. En Yeni Yayın ve İşbirliklerini Alma Algoritması
 
-Amaç: Bir sanatçının en yeni single/album bilgisini almak.
+Amaç: Bir sanatçının en yeni single, albüm ve konuk olduğu işbirliklerini (appears_on) almak.
 
 Adımlar:
 - /v1/artists/{artist_id}/albums endpoint’ine istek yapılır.
-- include_groups=single,album parametresi kullanılır.
-- limit=1 verilir.
-- İlk sonuç, en güncel yayın olarak kabul edilir.
+- include_groups=single,album,appears_on parametresi kullanılır.
+- Son yayınlar çekilir ve yayın tarihine (release_date) göre kronolojik olarak sıralanır.
 
 ### 4. Durum Karşılaştırma Algoritması
 
-Amaç: Daha önce bildirilen yayın ile şu anki yayın arasındaki değişikliği tespit etmek.
+Amaç: Daha önce bildirilen yayınlar ile yeni çıkan yayınları tespit edip çoklu çıkışları bildirmek.
 
 Adımlar:
-- state.json dosyasından önceki yayın ID’leri yüklenir.
-- Her sanatçı için mevcut yayın ID’si alınır.
-- Eğer mevcut ID önceki ID ile farklıysa:
-  - ilk çalıştırmada bildirim verilmez
-  - daha önce durum varsa Telegram mesajı gönderilir
-  - yeni ID state’e yazılır
+- state.json dosyasından bilinen yayın ID'leri yüklenir.
+- Yeni yayın ID'leri taranır, bilinmeyen yeni yayınlar tespit edilir.
+- İlk çalıştırmada spam olmaması için mevcut parçalar kaydedilir.
+- Sonraki çalıştırmalarda tespit edilen yeni yayınlar sırasıyla Telegram'a iletilir.
+- Güncel durum state.json içine kaydedilir.
 
 ### 5. Telegram Bildirim Algoritması
 

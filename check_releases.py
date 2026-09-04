@@ -1,6 +1,7 @@
 import requests
 import json
 import os
+import time
 
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET")
@@ -22,73 +23,172 @@ if missing:
     raise SystemExit(f"Eksik ortam değişkenleri: {', '.join(missing)}")
 
 STATE_FILE = "state.json"
+REQUEST_TIMEOUT = 15
+
 
 def get_access_token():
-    resp = requests.post("https://accounts.spotify.com/api/token", data={
-        "grant_type": "refresh_token",
-        "refresh_token": SPOTIFY_REFRESH_TOKEN,
-        "client_id": SPOTIFY_CLIENT_ID,
-        "client_secret": SPOTIFY_CLIENT_SECRET,
-    })
+    resp = requests.post(
+        "https://accounts.spotify.com/api/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": SPOTIFY_REFRESH_TOKEN,
+            "client_id": SPOTIFY_CLIENT_ID,
+            "client_secret": SPOTIFY_CLIENT_SECRET,
+        },
+        timeout=REQUEST_TIMEOUT,
+    )
+    resp.raise_for_status()
     return resp.json()["access_token"]
+
 
 def get_followed_artists(token):
     artists = []
     url = "https://api.spotify.com/v1/me/following?type=artist&limit=50"
     headers = {"Authorization": f"Bearer {token}"}
+
     while url:
-        resp = requests.get(url, headers=headers).json()
-        artists.extend(resp["artists"]["items"])
-        url = resp["artists"]["next"]
+        resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+        if resp.status_code == 429:
+            retry_after = int(resp.headers.get("Retry-After", 5))
+            time.sleep(retry_after)
+            continue
+
+        resp.raise_for_status()
+        data = resp.json()
+        artists_data = data.get("artists", {})
+        artists.extend(artists_data.get("items", []))
+        url = artists_data.get("next")
+
     return artists
 
-def get_latest_release(token, artist_id):
+
+def get_recent_releases(token, artist_id, limit=10):
+    """Sanatçının albüm, single ve yer aldığı işbirliklerini (appears_on) getirir."""
     url = f"https://api.spotify.com/v1/artists/{artist_id}/albums"
-    params = {"include_groups": "single,album", "limit": 1, "market": "TR"}
+    params = {
+        "include_groups": "single,album,appears_on",
+        "limit": limit,
+        "market": "TR",
+    }
     headers = {"Authorization": f"Bearer {token}"}
-    resp = requests.get(url, headers=headers, params=params).json()
-    items = resp.get("items", [])
-    if not items:
-        return None
-    return items[0]  # en yeni (Spotify tarihe gore siraliyor)
+
+    try:
+        resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
+        if resp.status_code == 429:
+            retry_after = int(resp.headers.get("Retry-After", 5))
+            time.sleep(retry_after)
+            resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
+
+        resp.raise_for_status()
+        items = resp.json().get("items", [])
+
+        # Tarihe göre en yeniden en eskiye sırala
+        items.sort(key=lambda x: x.get("release_date", ""), reverse=True)
+        return items
+    except Exception as e:
+        print(f"Hata (Sanatçı ID: {artist_id}): {e}")
+        return []
+
 
 def load_state():
     if os.path.exists(STATE_FILE):
-        with open(STATE_FILE) as f:
-            return json.load(f)
+        try:
+            with open(STATE_FILE, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
     return {}
 
+
 def save_state(state):
-    with open(STATE_FILE, "w") as f:
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
+
 
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    requests.post(url, data={"chat_id": TELEGRAM_CHAT_ID, "text": message})
+    payload = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": message,
+        "disable_web_page_preview": False,
+    }
+    try:
+        resp = requests.post(url, json=payload, timeout=REQUEST_TIMEOUT)
+        resp.raise_for_status()
+    except Exception as e:
+        print(f"Telegram mesajı gönderilemedi: {e}")
+
+
+def format_release_message(artist_name, release):
+    release_name = release.get("name", "Bilinmeyen Parça")
+    release_type = release.get("album_type", "single")
+    album_group = release.get("album_group", "")
+    spotify_url = release.get("external_urls", {}).get("spotify", "")
+    all_artists = [a.get("name") for a in release.get("artists", []) if a.get("name")]
+    artists_str = ", ".join(all_artists) if all_artists else artist_name
+
+    # İşbirliği / Konuk / Ana sanatçı tespiti
+    if album_group == "appears_on" or (len(all_artists) > 1 and all_artists[0].lower() != artist_name.lower()):
+        header = f"🤝 {artist_name} yeni bir işbirliğinde yer aldı!"
+    elif release_type == "album":
+        header = f"💿 {artist_name} yeni bir albüm çıkardı!"
+    else:
+        header = f"🎵 {artist_name} yeni bir şarkı çıkardı!"
+
+    msg = f"{header}\n\n🏷️ {artists_str} - {release_name}\n🔗 {spotify_url}"
+    return msg
+
 
 def main():
     token = get_access_token()
     state = load_state()
     artists = get_followed_artists(token)
 
+    print(f"Toplam {len(artists)} takip edilen sanatçı taranıyor...")
+
     for artist in artists:
         artist_id = artist["id"]
         artist_name = artist["name"]
-        release = get_latest_release(token, artist_id)
-        if not release:
+
+        releases = get_recent_releases(token, artist_id, limit=10)
+        if not releases:
             continue
 
-        release_id = release["id"]
+        current_release_ids = [r["id"] for r in releases]
         last_known = state.get(artist_id)
 
-        if last_known != release_id:
-            # ilk calistirmada spam olmasin diye, sadece state bosken bildirim atma
-            if last_known is not None:
-                msg = f"🎵 {artist_name} yeni bir sarki cikardi: {release['name']}\n{release['external_urls']['spotify']}"
+        # Eski format tek string veya yeni format list uyumluluğu
+        if isinstance(last_known, str):
+            known_ids = {last_known}
+        elif isinstance(last_known, list):
+            known_ids = set(last_known)
+        else:
+            known_ids = None
+
+        if known_ids is None:
+            # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
+            state[artist_id] = current_release_ids[:20]
+        else:
+            # Henüz bildirilmemiş yeni parçaları bul
+            new_releases = [r for r in releases if r["id"] not in known_ids]
+
+            # Yeni yayınları kronolojik sırayla (eskiden yeniye) bildir
+            for release in reversed(new_releases):
+                msg = format_release_message(artist_name, release)
+                print(f"Yeni bildirim: {artist_name} - {release.get('name')}")
                 send_telegram(msg)
-            state[artist_id] = release_id
+                time.sleep(0.5)  # Telegram rate limit önlemi
+
+            # State'i güncelle (en son bilinen ID'leri tut, maksimum 20 adet)
+            combined_ids = []
+            for r_id in current_release_ids + list(known_ids):
+                if r_id not in combined_ids:
+                    combined_ids.append(r_id)
+            state[artist_id] = combined_ids[:20]
 
     save_state(state)
+    print("Tarama tamamlandı ve durum kaydedildi.")
+
 
 if __name__ == "__main__":
-    main()
+    main()
