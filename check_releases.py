@@ -2,6 +2,7 @@ import requests
 import json
 import os
 import time
+from datetime import datetime
 
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET")
@@ -119,6 +120,24 @@ def send_telegram(message):
         print(f"Telegram mesajı gönderilemedi: {e}")
 
 
+def is_recent_release(release_date_str, max_days=21):
+    """Yayın tarihinin son max_days gün içinde olup olmadığını kontrol eder."""
+    if not release_date_str:
+        return False
+    try:
+        parts = release_date_str.split("-")
+        year = int(parts[0])
+        month = int(parts[1]) if len(parts) > 1 else 1
+        day = int(parts[2]) if len(parts) > 2 else 1
+        rel_date = datetime(year, month, day)
+        now = datetime.now()
+        # Gelecek tarihli yayınlar veya son max_days içinde çıkanlar
+        diff_days = (now - rel_date).days
+        return diff_days <= max_days
+    except Exception:
+        return False
+
+
 def format_release_message(artist_name, release):
     release_name = release.get("name", "Bilinmeyen Parça")
     release_type = release.get("album_type", "single")
@@ -160,18 +179,31 @@ def main():
         # Eski format tek string veya yeni format list uyumluluğu
         if isinstance(last_known, str):
             known_ids = {last_known}
+            # Eğer son bilinen ID listede varsa, kronolojik olarak ondan sonrakileri aday al
+            if last_known in current_release_ids:
+                idx = current_release_ids.index(last_known)
+                candidates = releases[:idx]
+            else:
+                candidates = releases
+            # Eski yıllara ait şarkıların spam olmaması için son 21 günde çıkanları bildir
+            new_releases = [
+                r for r in candidates
+                if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
+            ]
         elif isinstance(last_known, list):
             known_ids = set(last_known)
+            new_releases = [
+                r for r in releases
+                if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
+            ]
         else:
             known_ids = None
+            new_releases = []
 
         if known_ids is None:
             # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
             state[artist_id] = current_release_ids[:50]
         else:
-            # Henüz bildirilmemiş yeni parçaları bul
-            new_releases = [r for r in releases if r["id"] not in known_ids]
-
             # Yeni yayınları kronolojik sırayla (eskiden yeniye) bildir
             for release in reversed(new_releases):
                 msg = format_release_message(artist_name, release)
