@@ -4,11 +4,11 @@ import os
 import time
 from datetime import datetime
 
-SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID")
-SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET")
-SPOTIFY_REFRESH_TOKEN = os.environ.get("SPOTIFY_REFRESH_TOKEN")
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+SPOTIFY_CLIENT_ID = (os.environ.get("SPOTIFY_CLIENT_ID") or "").strip()
+SPOTIFY_CLIENT_SECRET = (os.environ.get("SPOTIFY_CLIENT_SECRET") or "").strip()
+SPOTIFY_REFRESH_TOKEN = (os.environ.get("SPOTIFY_REFRESH_TOKEN") or "").strip()
+TELEGRAM_TOKEN = (os.environ.get("TELEGRAM_TOKEN") or "").strip()
+TELEGRAM_CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
 
 missing = [
     name for name, value in {
@@ -38,8 +38,11 @@ def get_access_token():
         },
         timeout=REQUEST_TIMEOUT,
     )
+    if not resp.ok:
+        print(f"Token alma hatası ({resp.status_code}): {resp.text}", flush=True)
     resp.raise_for_status()
     return resp.json()["access_token"]
+
 
 
 def get_followed_artists(token):
