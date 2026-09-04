@@ -76,7 +76,6 @@ def get_recent_releases(token, artist_id, limit=20):
     params = {
         "include_groups": "single,album,appears_on",
         "limit": limit,
-        "market": "TR",
     }
     headers = {"Authorization": f"Bearer {token}"}
 
@@ -102,6 +101,9 @@ def get_recent_releases(token, artist_id, limit=20):
                 print("Spotify rate limit devam ediyor. Cezayı uzatmamak için durduruldu.", flush=True)
                 raise SystemExit(1)
 
+        if not resp.ok:
+            print(f"API Yanıt Hatası ({resp.status_code}): {resp.text}", flush=True)
+
         resp.raise_for_status()
         items = resp.json().get("items", [])
 
@@ -113,6 +115,7 @@ def get_recent_releases(token, artist_id, limit=20):
     except Exception as e:
         print(f"Hata (Sanatçı ID: {artist_id}): {e}", flush=True)
         return []
+
 
 
 
