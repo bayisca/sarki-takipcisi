@@ -46,19 +46,26 @@ def get_followed_artists(token):
     artists = []
     url = "https://api.spotify.com/v1/me/following?type=artist&limit=50"
     headers = {"Authorization": f"Bearer {token}"}
+    seen_urls = set()
 
-    while url:
-        resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
-        if resp.status_code == 429:
-            retry_after = int(resp.headers.get("Retry-After", 5))
-            time.sleep(retry_after)
-            continue
+    while url and url not in seen_urls:
+        seen_urls.add(url)
+        try:
+            resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+            if resp.status_code == 429:
+                retry_after = min(int(resp.headers.get("Retry-After", 5)), 30)
+                print(f"Spotify rate limit (429), {retry_after} saniye bekleniyor...", flush=True)
+                time.sleep(retry_after)
+                resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
 
-        resp.raise_for_status()
-        data = resp.json()
-        artists_data = data.get("artists", {})
-        artists.extend(artists_data.get("items", []))
-        url = artists_data.get("next")
+            resp.raise_for_status()
+            data = resp.json()
+            artists_data = data.get("artists", {})
+            artists.extend(artists_data.get("items", []))
+            url = artists_data.get("next")
+        except Exception as e:
+            print(f"Takip edilen sanatçılar alınırken hata: {e}", flush=True)
+            break
 
     return artists
 
@@ -76,7 +83,8 @@ def get_recent_releases(token, artist_id, limit=50):
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
         if resp.status_code == 429:
-            retry_after = int(resp.headers.get("Retry-After", 5))
+            retry_after = min(int(resp.headers.get("Retry-After", 5)), 30)
+            print(f"Rate limit (429) - {retry_after}s bekleniyor...", flush=True)
             time.sleep(retry_after)
             resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
 
@@ -87,7 +95,7 @@ def get_recent_releases(token, artist_id, limit=50):
         items.sort(key=lambda x: x.get("release_date", ""), reverse=True)
         return items
     except Exception as e:
-        print(f"Hata (Sanatçı ID: {artist_id}): {e}")
+        print(f"Hata (Sanatçı ID: {artist_id}): {e}", flush=True)
         return []
 
 
@@ -117,7 +125,7 @@ def send_telegram(message):
         resp = requests.post(url, json=payload, timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
     except Exception as e:
-        print(f"Telegram mesajı gönderilemedi: {e}")
+        print(f"Telegram mesajı gönderilemedi: {e}", flush=True)
 
 
 def is_recent_release(release_date_str, max_days=21):
@@ -163,13 +171,17 @@ def main():
     state = load_state()
     artists = get_followed_artists(token)
 
-    print(f"Toplam {len(artists)} takip edilen sanatçı taranıyor...")
+    total_artists = len(artists)
+    print(f"Toplam {total_artists} takip edilen sanatçı taranıyor...", flush=True)
 
-    for artist in artists:
+    for i, artist in enumerate(artists, 1):
         artist_id = artist["id"]
         artist_name = artist["name"]
 
+        print(f"[{i}/{total_artists}] Kontrol ediliyor: {artist_name}", flush=True)
         releases = get_recent_releases(token, artist_id, limit=50)
+        time.sleep(0.3)  # Spotify rate limit koruması için kısa bekleme
+
         if not releases:
             continue
 
@@ -207,7 +219,7 @@ def main():
             # Yeni yayınları kronolojik sırayla (eskiden yeniye) bildir
             for release in reversed(new_releases):
                 msg = format_release_message(artist_name, release)
-                print(f"Yeni bildirim: {artist_name} - {release.get('name')}")
+                print(f" -> Yeni bildirim gönderiliyor: {artist_name} - {release.get('name')}", flush=True)
                 send_telegram(msg)
                 time.sleep(0.5)  # Telegram rate limit önlemi
 
@@ -219,7 +231,7 @@ def main():
             state[artist_id] = combined_ids[:50]
 
     save_state(state)
-    print("Tarama tamamlandı ve durum kaydedildi.")
+    print("Tarama tamamlandı ve durum kaydedildi.", flush=True)
 
 
 if __name__ == "__main__":
