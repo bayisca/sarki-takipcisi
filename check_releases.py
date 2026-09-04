@@ -70,7 +70,7 @@ def get_followed_artists(token):
     return artists
 
 
-def get_recent_releases(token, artist_id, limit=50):
+def get_recent_releases(token, artist_id, limit=20):
     """Sanatçının albüm, single ve yer aldığı işbirliklerini (appears_on) getirir."""
     url = f"https://api.spotify.com/v1/artists/{artist_id}/albums"
     params = {
@@ -83,10 +83,24 @@ def get_recent_releases(token, artist_id, limit=50):
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
         if resp.status_code == 429:
-            retry_after = min(int(resp.headers.get("Retry-After", 5)), 30)
-            print(f"Rate limit (429) - {retry_after}s bekleniyor...", flush=True)
-            time.sleep(retry_after)
+            retry_raw = resp.headers.get("Retry-After", "5")
+            print(f"\n⚠️ Spotify Rate Limit (429)! Spotify'ın istediği bekleme süresi: {retry_raw} saniye.", flush=True)
+            try:
+                wait_sec = int(retry_raw)
+            except (TypeError, ValueError):
+                wait_sec = 5
+
+            if wait_sec > 60:
+                print(f"Spotify uzun bir soğuma süresi ({wait_sec} sn / ~{wait_sec // 60} dk) verdi.", flush=True)
+                print("Spotify kısıtlama süresini sıfırlamamak/uzatmamak için işlem güvenli şekilde durduruldu.", flush=True)
+                raise SystemExit(1)
+
+            print(f"{wait_sec} saniye bekleniyor ve tekrar deneniyor...", flush=True)
+            time.sleep(wait_sec)
             resp = requests.get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
+            if resp.status_code == 429:
+                print("Spotify rate limit devam ediyor. Cezayı uzatmamak için durduruldu.", flush=True)
+                raise SystemExit(1)
 
         resp.raise_for_status()
         items = resp.json().get("items", [])
@@ -94,9 +108,12 @@ def get_recent_releases(token, artist_id, limit=50):
         # Tarihe göre en yeniden en eskiye sırala
         items.sort(key=lambda x: x.get("release_date", ""), reverse=True)
         return items
+    except SystemExit:
+        raise
     except Exception as e:
         print(f"Hata (Sanatçı ID: {artist_id}): {e}", flush=True)
         return []
+
 
 
 def load_state():
@@ -179,8 +196,8 @@ def main():
         artist_name = artist["name"]
 
         print(f"[{i}/{total_artists}] Kontrol ediliyor: {artist_name}", flush=True)
-        releases = get_recent_releases(token, artist_id, limit=50)
-        time.sleep(0.3)  # Spotify rate limit koruması için kısa bekleme
+        releases = get_recent_releases(token, artist_id, limit=20)
+        time.sleep(0.5)  # Spotify rate limit koruması için kısa bekleme
 
         if not releases:
             continue
