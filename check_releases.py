@@ -128,6 +128,9 @@ def get_recent_releases(token, artist_id):
         except Exception as e:
             print(f"Hata (Sanatçı ID: {artist_id}, Grup: {grp}): {e}", flush=True)
 
+        # İki grup arasında Spotify burst limitini tetiklememek için bekleme
+        time.sleep(1.0)
+
     # Tarihe göre en yeniden en eskiye sırala
     all_items.sort(key=lambda x: x.get("release_date", ""), reverse=True)
     return all_items
@@ -210,64 +213,70 @@ def main():
     total_artists = len(artists)
     print(f"Toplam {total_artists} takip edilen sanatçı taranıyor...", flush=True)
 
-    for i, artist in enumerate(artists, 1):
-        artist_id = artist["id"]
-        artist_name = artist["name"]
+    try:
+        for i, artist in enumerate(artists, 1):
+            artist_id = artist["id"]
+            artist_name = artist["name"]
 
-        print(f"[{i}/{total_artists}] Kontrol ediliyor: {artist_name}", flush=True)
-        releases = get_recent_releases(token, artist_id)
-        time.sleep(0.5)  # Spotify rate limit koruması için kısa bekleme
+            print(f"[{i}/{total_artists}] Kontrol ediliyor: {artist_name}", flush=True)
+            releases = get_recent_releases(token, artist_id)
+            time.sleep(1.0)  # Spotify rate limit koruması için bekleme
 
-        if not releases:
-            continue
+            if not releases:
+                continue
 
-        current_release_ids = [r["id"] for r in releases]
-        last_known = state.get(artist_id)
+            current_release_ids = [r["id"] for r in releases]
+            last_known = state.get(artist_id)
 
-        # Eski format tek string veya yeni format list uyumluluğu
-        if isinstance(last_known, str):
-            known_ids = {last_known}
-            # Eğer son bilinen ID listede varsa, kronolojik olarak ondan sonrakileri aday al
-            if last_known in current_release_ids:
-                idx = current_release_ids.index(last_known)
-                candidates = releases[:idx]
+            # Eski format tek string veya yeni format list uyumluluğu
+            if isinstance(last_known, str):
+                known_ids = {last_known}
+                # Eğer son bilinen ID listede varsa, kronolojik olarak ondan sonrakileri aday al
+                if last_known in current_release_ids:
+                    idx = current_release_ids.index(last_known)
+                    candidates = releases[:idx]
+                else:
+                    candidates = releases
+                # Eski yıllara ait şarkıların spam olmaması için son 21 günde çıkanları bildir
+                new_releases = [
+                    r for r in candidates
+                    if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
+                ]
+            elif isinstance(last_known, list):
+                known_ids = set(last_known)
+                new_releases = [
+                    r for r in releases
+                    if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
+                ]
             else:
-                candidates = releases
-            # Eski yıllara ait şarkıların spam olmaması için son 21 günde çıkanları bildir
-            new_releases = [
-                r for r in candidates
-                if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
-            ]
-        elif isinstance(last_known, list):
-            known_ids = set(last_known)
-            new_releases = [
-                r for r in releases
-                if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
-            ]
-        else:
-            known_ids = None
-            new_releases = []
+                known_ids = None
+                new_releases = []
 
-        if known_ids is None:
-            # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
-            state[artist_id] = current_release_ids[:50]
-        else:
-            # Yeni yayınları kronolojik sırayla (eskiden yeniye) bildir
-            for release in reversed(new_releases):
-                msg = format_release_message(artist_name, release)
-                print(f" -> Yeni bildirim gönderiliyor: {artist_name} - {release.get('name')}", flush=True)
-                send_telegram(msg)
-                time.sleep(0.5)  # Telegram rate limit önlemi
+            if known_ids is None:
+                # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
+                state[artist_id] = current_release_ids[:50]
+            else:
+                # Yeni yayınları kronolojik sırayla (eskiden yeniye) bildir
+                for release in reversed(new_releases):
+                    msg = format_release_message(artist_name, release)
+                    print(f" -> Yeni bildirim gönderiliyor: {artist_name} - {release.get('name')}", flush=True)
+                    send_telegram(msg)
+                    time.sleep(0.5)  # Telegram rate limit önlemi
 
-            # State'i güncelle (en son bilinen ID'leri tut, maksimum 50 adet)
-            combined_ids = []
-            for r_id in current_release_ids + list(known_ids):
-                if r_id not in combined_ids:
-                    combined_ids.append(r_id)
-            state[artist_id] = combined_ids[:50]
+                # State'i güncelle (en son bilinen ID'leri tut, maksimum 50 adet)
+                combined_ids = []
+                for r_id in current_release_ids + list(known_ids):
+                    if r_id not in combined_ids:
+                        combined_ids.append(r_id)
+                state[artist_id] = combined_ids[:50]
 
-    save_state(state)
-    print("Tarama tamamlandı ve durum kaydedildi.", flush=True)
+            # Her sanatçıdan sonra state'i kaydet (yarıda kesilse bile ilerleme kaybolmaz)
+            save_state(state)
+
+        print("Tarama başarıyla tamamlandı.", flush=True)
+    finally:
+        save_state(state)
+        print("Durum (state.json) kaydedildi.", flush=True)
 
 
 if __name__ == "__main__":
