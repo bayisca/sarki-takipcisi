@@ -1,122 +1,104 @@
 # Spotify Yeni Şarkı Takipçisi
 
-Bu proje, Spotify hesabınızda takip ettiğiniz sanatçıların yeni single, albüm ve konuk olduğu işbirliklerini (feat / `appears_on`) otomatik olarak kontrol eder ve yeni yayınları anında Telegram üzerinden bildirir.
+Spotify'da takip ettiğiniz sanatçıların yeni single'larını, albümlerini ve yer aldıkları işbirliklerini kontrol eder; yeni yayınları Telegram üzerinden bildirir. GitHub Actions ile her gün otomatik çalışacak şekilde tasarlanmıştır.
 
----
+## Özellikler
 
-## 🎯 Özellikler
+- Takip edilen sanatçıları Spotify Web API üzerinden alır.
+- Single, albüm ve `appears_on` kapsamındaki işbirliklerini kontrol eder.
+- İlk taramada geçmiş yayınlar için bildirim göndermez; sonraki taramalarda yalnızca son 21 gündeki yeni yayınları bildirir.
+- Spotify 429 yanıtlarında `Retry-After` süresine uyar ve istekler arasına bekleme koyar.
+- Her sanatçıdan sonra ilerlemeyi `state.json` dosyasına kaydeder.
+- GitHub Actions çalışması tamamlansa da hata alsa da güncellenen durum dosyasını commit etmeyi dener.
 
-- **Takip Edilen Sanatçıları Dinleme:** Kullanıcının takip ettiği tüm sanatçıları Spotify Web API üzerinden otomatik tarar.
-- **Tekliler, Albümler ve İşbirlikleri:** Sadece ana single ve albümleri değil, sanatçının konuk olduğu parçaları (`appears_on`) da yakalar.
-- **Akıllı Mesaj Biçimlendirme:** Şarkının türüne göre (Albüm, Tekli veya İşbirliği 🤝) özel Telegram bildirimleri gönderir.
-- **Spam Önleme (Son 21 Gün Filtresi):** İlk kez taranan veya eski albümleri tekrar yüklenen sanatçılarda gereksiz eski bildirimleri engellemek için son 21 gün filtresi uygular.
-- **Spotify Rate Limit Koruması:**
-  - İstekler ve sanatçılar arasına eklenen insani bekleme süreleri (1.0 sn) ile ani hız aşımlarını (burst 429) engeller.
-  - Spotify kota/limit durumunda `Retry-After` süresine göre güvenli bekleme veya durdurma yapar.
-- **Kademeli Durum Kaydı (Progressive State Saving):** Her sanatçı tarandıktan hemen sonra `state.json` kaydedilir. İşlem beklenmedik şekilde dursa dahi o ana kadar taranan sanatçılar kaybolmaz.
-- **GitHub Actions Entegrasyonu:** Günde bir kez otomatik çalışır, `if: always()` kuralı ile her durumda durum dosyasını GitHub'a geri commitler.
+## Gereksinimler
 
----
+- Python 3.9 veya üzeri
+- Bir Spotify Developer uygulaması
+- Telegram bot token'ı ve bildirim gönderilecek sohbet/kanal kimliği
 
-## 📁 Proje Yapısı
-
-```text
-.
-├── .github/
-│   └── workflows/
-│       └── check.yml          # Günlük GitHub Actions otomasyonu
-├── check_releases.py         # Şarkı takip, API istekleri ve bildirim mantığı
-├── get_refresh_token.py      # İlk kurulumda Spotify Refresh Token alma aracı
-├── state.json                # Sanatçıların son bilinen yayın ID'leri
-└── README.md                 # Proje dokümantasyonu
-```
-
----
-
-## 🔄 Çalışma Mantığı
-
-```mermaid
-flowchart TD
-    A[GitHub Actions (Cron 00:00 UTC)] --> B[check_releases.py]
-    B --> C[Spotify Access Token Yenile]
-    C --> D[Takip Edilen Sanatçıları Listele]
-    D --> E[Sanatçı İçin Albüm & Feat'leri Tara]
-    E --> F{Yeni Parça Var mı?}
-    F -- Evet (Son 21 gün) --> G[Telegram Bildirimi Gönder]
-    F -- Hayır --> H[State Güncelle & Kaydet]
-    G --> H
-    H --> I[Sonraki Sanatçıya Geç]
-    I --> J[GitHub'a state.json Commit & Push]
-```
-
----
-
-## ⚙️ Kurulum ve Yapılandırma
-
-### 1. Bağımlılıklar
-
-Python 3.9+ gereklidir. Gerekli kütüphaneyi yükleyin:
+Yerelde çalıştırmak için:
 
 ```bash
-pip install requests
+python -m pip install requests
+python check_releases.py
 ```
 
-### 2. Spotify Geliştirici Uygulaması Oluşturma
+## Kurulum
 
-1. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) adresine gidin.
-2. **"Create App"** butonuna tıklayarak yeni bir uygulama açın.
-3. **Redirect URI** olarak `http://127.0.0.1:8888/callback` adresini ekleyin ve kaydedin.
-4. **Client ID** ve **Client Secret** değerlerinizi alın.
+### 1. Spotify uygulamasını oluşturun
 
-### 3. Refresh Token Alma
+1. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) üzerinden bir uygulama oluşturun.
+2. Redirect URI olarak `http://127.0.0.1:8888/callback` ekleyin.
+3. Client ID ve Client Secret değerlerini alın.
 
-`get_refresh_token.py` scriptini çalıştırarak tarayıcınız üzerinden hesabınızı yetkilendirin:
+### 2. Ortam değişkenlerini ayarlayın
+
+Yerelde `.env.example` dosyasını `.env` olarak kopyalayıp değerleri doldurun. `.env` Git tarafından izlenmez.
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Gerekli değişkenler:
+
+| Değişken | Açıklama |
+| --- | --- |
+| `SPOTIFY_CLIENT_ID` | Spotify uygulamasının Client ID'si |
+| `SPOTIFY_CLIENT_SECRET` | Spotify uygulamasının Client Secret'ı |
+| `SPOTIFY_REFRESH_TOKEN` | Spotify yetkilendirmesinden alınan refresh token |
+| `TELEGRAM_TOKEN` | BotFather'ın verdiği Telegram bot token'ı |
+| `TELEGRAM_CHAT_ID` | Bildirimin gönderileceği sohbet veya kanal kimliği |
+
+İsteğe bağlı olarak `SPOTIFY_REDIRECT_URI` ile varsayılan callback adresini değiştirebilirsiniz.
+
+### 3. Refresh token alın
+
+`.env` dosyasında `SPOTIFY_CLIENT_ID` ve `SPOTIFY_CLIENT_SECRET` tanımlıyken aşağıdaki komutu çalıştırın:
 
 ```bash
 python get_refresh_token.py
 ```
 
-İşlem tamamlandığında terminalde `refresh_token` değeriniz görünecektir.
+Tarayıcıda Spotify iznini verin. Terminaldeki `refresh_token` değerini `.env` dosyanıza veya GitHub secret'ınıza `SPOTIFY_REFRESH_TOKEN` olarak ekleyin.
 
-### 4. Telegram Botu Oluşturma
+### 4. Telegram botunu hazırlayın
 
-1. Telegram'da [@BotFather](https://t.me/botfather) ile konuşarak yeni bir bot oluşturun ve `TELEGRAM_TOKEN` değerini alın.
-2. Bildirimi alacağınız sohbetin veya kanalın `TELEGRAM_CHAT_ID` bilgisini öğrenin (örn. [@userinfobot](https://t.me/userinfobot) üzerinden).
+1. Telegram'da [@BotFather](https://t.me/BotFather) ile bot oluşturun ve token'ı alın.
+2. Bildirim gönderilecek sohbetin/kanalın `TELEGRAM_CHAT_ID` değerini bulun.
+3. Botun hedef sohbet veya kanala mesaj atma izni olduğundan emin olun.
 
-### 5. GitHub Secrets Tanımlama
+## GitHub Actions ile çalıştırma
 
-Projeyi GitHub'a yükledikten sonra, reponuzun **Settings > Secrets and variables > Actions** sekmesine şu ortam değişkenlerini ekleyin:
+Repo ayarlarında **Settings → Secrets and variables → Actions** bölümünden şu repository secrets değerlerini ekleyin:
 
-- `SPOTIFY_CLIENT_ID`
-- `SPOTIFY_CLIENT_SECRET`
-- `SPOTIFY_REFRESH_TOKEN`
-- `TELEGRAM_TOKEN`
-- `TELEGRAM_CHAT_ID`
-
----
-
-## 🛡️ Hız Sınırı (Rate Limit) Yönetimi
-
-Spotify Web API, özellikle geliştirme aşamasındaki ("Development Mode") uygulamalar için sıkı kotalar uygular:
-
-- **İstekler Arası Bekleme:** Her albüm grubu ve sanatçı kontrolü arasında `time.sleep(1.0)` uygulanarak saniyede en fazla 1 istek gönderilir.
-- **Kademeli Kayıt:** Olası bir kota aşımında (HTTP 429) script durdurulsa bile, taranmış olan tüm sanatçıların durumu `state.json` dosyasına işlenmiş olur.
-- **Workflow Güvenliği:** GitHub Actions içindeki `State dosyasini commitle` adımı `if: always()` ile çalışır; böylece işlem hata alsa dahi ilerleme repoya kaydedilir.
-- **Çalışma Sıklığı:** Workflow varsayılan olarak **günde 1 kez** (`0 0 * * *`) çalışacak şekilde ayarlanmıştır. Bu sayede Spotify'ın günlük kota sınırına asla takılmaz.
-
----
-
-## 📄 Durum Dosyası Yapısı (`state.json`)
-
-`state.json`, her sanatçı için son taranan 50 yayın ID'sini liste halinde saklar:
-
-```json
-{
-  "4inwzuD2iBZK8Ck3ft7Wlk": [
-    "05jwTfDpVJmxvaXeBr7SLf",
-    "2X8nK1p12..."
-  ]
-}
+```text
+SPOTIFY_CLIENT_ID
+SPOTIFY_CLIENT_SECRET
+SPOTIFY_REFRESH_TOKEN
+TELEGRAM_TOKEN
+TELEGRAM_CHAT_ID
 ```
 
-Bu sayede sanatçı birden fazla yeni şarkı/albüm çıkarsa dahi hiçbiri atlanmadan sırayla tespit edilir ve iletilir.
+Workflow varsayılan olarak her gün `00:00 UTC`'de çalışır; **Actions** sekmesinden elle de başlatılabilir. Durum dosyasını repoya yazabilmesi için workflow'a `contents: write` izni tanımlıdır.
+
+## Proje yapısı
+
+```text
+.
+├── .github/workflows/check.yml  # Zamanlanmış GitHub Actions görevi
+├── check_releases.py            # Takip ve Telegram bildirim mantığı
+├── get_refresh_token.py         # Yerelde refresh token alma aracı
+├── .env.example                 # Anahtarsız ortam değişkeni şablonu
+└── state.json                   # İzlenen yayın kimlikleri
+```
+
+## Gizlilik ve güvenlik
+
+- Gerçek token, şifre veya client secret değerlerini hiçbir zaman commit etmeyin.
+- `.env` ve `.env.*` dosyaları ignore edilir; yalnızca anahtarsız `.env.example` sürüm kontrolündedir.
+- `state.json` gizli anahtar içermez; ancak takip edilen sanatçılarla ilişkili Spotify kimliklerini içerir. Bu bilgiyi paylaşmak istemiyorsanız repoyu public yapmadan önce dosyayı geçmişten de kaldırın.
+
+## Lisans
+
+Bu proje için henüz bir lisans tanımlanmamıştır. Public kullanıma açmadan önce uygun bir `LICENSE` dosyası ekleyin.

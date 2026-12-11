@@ -163,26 +163,39 @@ def send_telegram(message):
     try:
         resp = requests.post(url, json=payload, timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
+        return True
     except Exception as e:
         print(f"Telegram mesajı gönderilemedi: {e}", flush=True)
-
-
-def is_recent_release(release_date_str, max_days=21):
-    """Yayın tarihinin son max_days gün içinde olup olmadığını kontrol eder."""
-    if not release_date_str:
         return False
+
+
+def parse_release_date(release_date_str):
+    """Spotify'ın yıl/ay/gün hassasiyetindeki yayın tarihini date nesnesine çevirir."""
+    if not release_date_str:
+        return None
     try:
         parts = release_date_str.split("-")
         year = int(parts[0])
         month = int(parts[1]) if len(parts) > 1 else 1
         day = int(parts[2]) if len(parts) > 2 else 1
-        rel_date = datetime(year, month, day)
-        now = datetime.now()
-        # Gelecek tarihli yayınlar veya son max_days içinde çıkanlar
-        diff_days = (now - rel_date).days
-        return diff_days <= max_days
+        return datetime(year, month, day).date()
     except Exception:
+        return None
+
+
+def is_future_release(release_date_str):
+    release_date = parse_release_date(release_date_str)
+    return release_date is not None and release_date > datetime.now().date()
+
+
+def is_recent_release(release_date_str, max_days=21):
+    """Yayın tarihinin bugün ile son max_days gün arasında olup olmadığını kontrol eder."""
+    release_date = parse_release_date(release_date_str)
+    if release_date is None:
         return False
+
+    diff_days = (datetime.now().date() - release_date).days
+    return 0 <= diff_days <= max_days
 
 
 def format_release_message(artist_name, release):
@@ -227,45 +240,48 @@ def main():
 
             current_release_ids = [r["id"] for r in releases]
             last_known = state.get(artist_id)
+            future_release_ids = {
+                r["id"] for r in releases if is_future_release(r.get("release_date"))
+            }
 
             # Eski format tek string veya yeni format list uyumluluğu
             if isinstance(last_known, str):
                 known_ids = {last_known}
-                # Eğer son bilinen ID listede varsa, kronolojik olarak ondan sonrakileri aday al
-                if last_known in current_release_ids:
-                    idx = current_release_ids.index(last_known)
-                    candidates = releases[:idx]
-                else:
-                    candidates = releases
-                # Eski yıllara ait şarkıların spam olmaması için son 21 günde çıkanları bildir
-                new_releases = [
-                    r for r in candidates
-                    if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
-                ]
             elif isinstance(last_known, list):
                 known_ids = set(last_known)
+            else:
+                known_ids = None
+
+            if known_ids is None:
+                # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
+                # Gelecek tarihli yayınlar state'e alınmaz; yayımlandığında bildirilebilir.
+                state[artist_id] = [r_id for r_id in current_release_ids if r_id not in future_release_ids][:50]
+            else:
+                # Önceki sürümler yanlışlıkla gelecekteki bir yayını kaydetmiş olabilir.
+                # Onu state'ten çıkararak yayın günü yeniden değerlendirilmesini sağla.
+                known_ids -= future_release_ids
                 new_releases = [
                     r for r in releases
                     if r["id"] not in known_ids and is_recent_release(r.get("release_date"), max_days=21)
                 ]
-            else:
-                known_ids = None
-                new_releases = []
 
-            if known_ids is None:
-                # İlk defa karşılaşılan sanatçı için spam olmaması amacıyla mevcutları kaydet
-                state[artist_id] = current_release_ids[:50]
-            else:
                 # Yeni yayınları kronolojik sırayla (eskiden yeniye) bildir
+                failed_release_ids = set()
                 for release in reversed(new_releases):
                     msg = format_release_message(artist_name, release)
                     print(f" -> Yeni bildirim gönderiliyor: {artist_name} - {release.get('name')}", flush=True)
-                    send_telegram(msg)
+                    if not send_telegram(msg):
+                        failed_release_ids.add(release["id"])
                     time.sleep(0.5)  # Telegram rate limit önlemi
 
-                # State'i güncelle (en son bilinen ID'leri tut, maksimum 50 adet)
+                # Başarısız gönderimler state'e işlenmez; sonraki çalışmada yeniden denenir.
+                # Gelecek tarihli yayınlar da yayımlanana kadar state dışında tutulur.
                 combined_ids = []
-                for r_id in current_release_ids + list(known_ids):
+                remembered_current_ids = [
+                    r_id for r_id in current_release_ids
+                    if r_id not in future_release_ids and r_id not in failed_release_ids
+                ]
+                for r_id in remembered_current_ids + list(known_ids):
                     if r_id not in combined_ids:
                         combined_ids.append(r_id)
                 state[artist_id] = combined_ids[:50]
